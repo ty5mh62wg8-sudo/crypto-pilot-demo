@@ -1,40 +1,136 @@
-const $=id=>document.getElementById(id);
-let running=false,timer=null,balance=100,positions=[],logs=[];
-const symbols=["BTCUSDT","ETHUSDT","SOLUSDT","BNBUSDT","XRPUSDT"];
-const money=n=>"$"+n.toFixed(2);
-function log(s){logs.unshift({t:new Date().toLocaleTimeString("ru-RU"),s});logs=logs.slice(0,20);$("log").innerHTML=logs.map(x=>`<div class="logline"><time>${x.t}</time>${x.s}</div>`).join("")}
-function render(){
- $("balance").textContent=money(balance);
- $("positionCount").textContent=`${positions.length} / 3`;
- $("positions").innerHTML=positions.length?positions.map(p=>`<div class="position"><div><b>${p.side} · ${p.symbol}</b><small>Виртуальная позиция · плечо 5×</small><small>Вход: ${p.entry.toFixed(4)} · Стоп: ${p.stop.toFixed(4)} · Тейк: ${p.take.toFixed(4)}</small></div><b class="${p.pnl>=0?'gain':'loss'}">${p.pnl>=0?"+":""}${money(p.pnl)}</b></div>`).join(""):'<div class="empty">Пока нет открытых позиций</div>';
+
+const $ = id => document.getElementById(id);
+
+let running = false;
+let timer = null;
+let logs = [];
+
+const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"];
+const money = n => "$" + Number(n).toLocaleString("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4
+});
+
+function log(message) {
+  logs.unshift({
+    time: new Date().toLocaleTimeString("ru-RU"),
+    message
+  });
+  logs = logs.slice(0, 15);
+
+  $("log").innerHTML = logs.map(x =>
+    `<div class="logline"><time>${x.time}</time> ${x.message}</div>`
+  ).join("");
 }
-function tick(){
- // Deliberately synthetic paper-trading movements; not exchange prices or signals.
- positions=positions.filter(p=>{
-   p.pnl+=(Math.random()-.49)*.16;
-   if(p.pnl<=-.5||p.pnl>=.75){balance+=p.pnl;log(`Демо-закрытие ${p.side} ${p.symbol}: ${p.pnl>=0?"+":""}${money(p.pnl)} (виртуально)`);return false}
-   return true;
- });
- if(positions.length<3 && Math.random()<.65){
-   const symbol=symbols[Math.floor(Math.random()*symbols.length)];
-   if(!positions.some(p=>p.symbol===symbol)){
-    const side=Math.random()>.5?"LONG":"SHORT",entry=100+Math.random()*900;
-    positions.push({symbol,side,entry,stop:entry*(side==="LONG"?.995:1.005),take:entry*(side==="LONG"?1.0075:.9925),pnl:0});
-    log(`Открыта виртуальная позиция ${side} ${symbol}`);
-   }
- }
- render();
+
+function setupMarketPanel() {
+  const panel = document.createElement("section");
+  panel.className = "panel";
+  panel.innerHTML = `
+    <div class="section-head">
+      <h2>Рынок Binance Futures</h2>
+      <span id="connection">НЕ ПОДКЛЮЧЕНО</span>
+    </div>
+    <div id="marketPrices">
+      <div class="muted">Нажми «Начать наблюдение»</div>
+    </div>
+    <p class="muted" id="updatedAt">Котировки ещё не получены</p>
+  `;
+
+  $("balance").closest(".hero").after(panel);
 }
-function toggle(){
- running=!running;
- $("toggle").textContent=running?"Остановить симуляцию":"Запустить демо-симуляцию";
- $("toggle").classList.toggle("running",running);
- $("botState").textContent=running?"РАБОТАЕТ (ДЕМО)":"ОСТАНОВЛЕН";
- if(running){log("Демо-симуляция запущена. Все цены и сделки искусственные.");tick();timer=setInterval(tick,Number($("interval").value)*1000)}
- else{clearInterval(timer);timer=null;log("Демо-симуляция остановлена.")}
+
+async function getPrices() {
+  const response = await fetch(
+    "https://fapi.binance.com/fapi/v1/ticker/price",
+    { cache: "no-store" }
+  );
+
+  if (!response.ok) {
+    throw new Error("Binance ответил ошибкой: " + response.status);
+  }
+
+  const data = await response.json();
+
+  const selected = symbols.map(symbol =>
+    data.find(item => item.symbol === symbol)
+  );
+
+  if (selected.some(item => !item)) {
+    throw new Error("Не удалось получить все котировки");
+  }
+
+  $("marketPrices").innerHTML = selected.map(item => `
+    <div class="position">
+      <b>${item.symbol}</b>
+      <b>${money(item.price)}</b>
+    </div>
+  `).join("");
+
+  $("connection").textContent = "СВЯЗЬ ЕСТЬ";
+  $("connection").style.color = "#35d39a";
+
+  $("updatedAt").textContent =
+    "Обновлено: " + new Date().toLocaleTimeString("ru-RU");
+
+  $("botState").textContent = "НАБЛЮДЕНИЕ";
 }
-$("toggle").addEventListener("click",toggle);
-$("interval").addEventListener("change",()=>{if(running){clearInterval(timer);timer=setInterval(tick,Number($("interval").value)*1000)}});
-$("clear").addEventListener("click",()=>{$("log").innerHTML="";logs=[]});
-render();
-if("serviceWorker" in navigator) window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+
+async function updateMarket() {
+  try {
+    await getPrices();
+  } catch (error) {
+    $("connection").textContent = "НЕТ СВЯЗИ";
+    $("connection").style.color = "#ff7185";
+    $("updatedAt").textContent = error.message;
+    log("Ошибка получения котировок: " + error.message);
+  }
+}
+
+function stopMonitoring() {
+  running = false;
+  clearInterval(timer);
+  timer = null;
+
+  $("toggle").textContent = "Начать наблюдение";
+  $("toggle").classList.remove("running");
+  $("botState").textContent = "ОСТАНОВЛЕН";
+
+  log("Наблюдение остановлено.");
+}
+
+function toggle() {
+  if (running) {
+    stopMonitoring();
+    return;
+  }
+
+  running = true;
+  $("toggle").textContent = "Остановить наблюдение";
+  $("toggle").classList.add("running");
+  $("botState").textContent = "ПОДКЛЮЧЕНИЕ...";
+
+  log("Начато получение котировок Binance Futures.");
+
+  updateMarket();
+  timer = setInterval(updateMarket, 5000);
+}
+
+setupMarketPanel();
+
+$("toggle").addEventListener("click", toggle);
+
+$("clear").addEventListener("click", () => {
+  logs = [];
+  $("log").innerHTML = '<div class="muted">Журнал очищен.</div>';
+});
+
+$("positions").innerHTML =
+  '<div class="empty">Реальные и виртуальные сделки отключены. Сейчас только наблюдаем за рынком.</div>';
+
+$("positionCount").textContent = "0 / 0";
+
+$("balance").closest(".hero").querySelector(".sub").textContent =
+  "Тест подключения к реальным котировкам · торговля отключена";
+
+log("Интерфейс готов. Ожидается запуск наблюдения.");
