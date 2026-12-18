@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101522"><link rel="manifest" href="manifest.json">
+<title>Crypto Pilot — Demo</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div><div class="eyebrow">МОБИЛЬНЫЙ ТЕРМИНАЛ</div><h1>Crypto Pilot</h1></div><span class="pill">DEMO ONLY</span></header>
+<main>
+<section class="hero"><div class="eyebrow">ВИРТУАЛЬНЫЙ БАЛАНС</div><div class="balance" id="balance">$100.00</div><div class="sub">Фьючерсный симулятор · реальные ордера отключены</div></section>
+<section class="stats">
+ <div class="tile"><span>Плечо</span><b>5×</b></div><div class="tile"><span>Макс. позиций</span><b>3</b></div><div class="tile"><span>Риск / сделку</span><b>$0.50</b></div>
+</section>
+<section class="panel">
+ <div class="section-head"><h2>Автопилот</h2><span class="status" id="botState">ОСТАНОВЛЕН</span></div>
+ <p class="muted">В демонстрации бот использует искусственные сигналы. Это не торговая стратегия и не подключение к Binance.</p>
+ <button id="toggle" class="primary">Запустить демо-симуляцию</button>
+ <div class="controls"><label>Режим<select id="mode"><option>Автономный демо</option></select></label><label>Интервал<select id="interval"><option value="8">8 секунд (демо)</option><option value="15">15 секунд (демо)</option></select></label></div>
+</section>
+<section class="panel">
+ <div class="section-head"><h2>Открытые позиции</h2><span id="positionCount" class="muted">0 / 3</span></div>
+ <div id="positions" class="empty">Пока нет открытых позиций</div>
+</section>
+<section class="panel">
+ <div class="section-head"><h2>Журнал событий</h2><button id="clear" class="ghost">Очистить</button></div>
+ <div id="log" class="logs"><div class="muted">Симуляция ещё не запускалась.</div></div>
+</section>
+<section class="warning"><b>Важно</b><p>Этот пакет — только локальный демонстрационный интерфейс. Он не подключён к Binance, не получает реальные котировки и не отправляет ордера. Не вводите сюда API-ключи или пароли.</p></section>
+</main>
+<footer>Crypto Pilot · локальный прототип · v0.2</footer>
+<script src="app.js"></script>
+</body></html>
