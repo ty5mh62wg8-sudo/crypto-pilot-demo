@@ -1,4 +1,6 @@
 
+"use strict";
+
 const $ = id => document.getElementById(id);
 
 let running = false;
@@ -6,6 +8,11 @@ let timer = null;
 let logs = [];
 
 const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+const intervals = {
+  "30 секунд": 30000,
+  "1 минута": 60000
+};
+
 const money = n => "$" + Number(n).toLocaleString("en-US", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 4
@@ -17,39 +24,93 @@ function log(message) {
     message
   });
   logs = logs.slice(0, 20);
-  $("log").innerHTML = logs.map(x =>
-    `<div class="logline"><time>${x.time}</time> ${x.message}</div>`
-  ).join("");
+
+  const el = $("log");
+  if (el) {
+    el.textContent = "";
+    logs.forEach(item => {
+      const div = document.createElement("div");
+      div.className = "logline";
+      const time = document.createElement("time");
+      time.textContent = item.time + " ";
+      div.append(time, document.createTextNode(item.message));
+      el.appendChild(div);
+    });
+  }
 }
 
-function addAnalysisPanel() {
-  if ($("analysisPanel")) return;
+function ensurePanel(id, title, html) {
+  if ($(id)) return $(id);
 
   const panel = document.createElement("section");
   panel.className = "panel";
-  panel.id = "analysisPanel";
-  panel.innerHTML = `
-    <div class="section-head">
-      <h2>Анализ рынка</h2>
-      <span id="analysisStatus">ОЖИДАНИЕ</span>
-    </div>
-    <p class="muted">
-      Тренд 15 минут · вход 5 минут · EMA 20/50 · RSI 14 · ATR 14
-    </p>
-    <div id="signals">
-      <div class="empty">Запусти наблюдение для анализа рынка.</div>
-    </div>
-    <p class="muted" id="analysisUpdated"></p>
-  `;
+  panel.id = id;
+  panel.innerHTML = `<h2>${title}</h2>${html}`;
 
-  $("marketPrices").closest(".panel").after(panel);
+  const target = $("positions") || $("toggle");
+  if (target && target.parentElement) {
+    target.parentElement.insertBefore(panel, target);
+  } else {
+    document.body.appendChild(panel);
+  }
+  return panel;
+}
+
+function setup() {
+  ensurePanel("marketPanel", "Рынок Binance Futures", `
+    <div id="marketPrices">Загрузка котировок...</div>
+    <p id="connection">НЕ ПОДКЛЮЧЕНО</p>
+    <p id="updatedAt"></p>
+  `);
+
+  ensurePanel("analysisPanel", "Анализ рынка", `
+    <div id="analysisStatus">ОЖИДАНИЕ</div>
+    <div id="signals">Нажми «Начать наблюдение»</div>
+    <p id="analysisUpdated"></p>
+  `);
+
+  if ($("positions")) {
+    $("positions").textContent =
+      "Демо-режим. Реальные и виртуальные сделки пока отключены.";
+  }
+
+  if ($("positionCount")) {
+    $("positionCount").textContent = "0 / 0";
+  }
+
+  if ($("balance")) {
+    const hero = $("balance").closest(".hero");
+    const sub = hero && hero.querySelector(".sub");
+    if (sub) {
+      sub.textContent =
+        "Демо-режим · реальные ордера отключены";
+    }
+  }
+
+  if ($("toggle")) {
+    $("toggle").textContent = "Начать наблюдение";
+    $("toggle").addEventListener("click", toggle);
+  }
+
+  if ($("clear")) {
+    $("clear").addEventListener("click", () => {
+      logs = [];
+      if ($("log")) $("log").textContent = "Журнал очищен.";
+    });
+  }
+
+  log("Crypto Pilot v0.3 готов. Торговля отключена.");
 }
 
 async function requestJSON(url) {
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await fetch(url, {
+    cache: "no-store"
+  });
+
   if (!response.ok) {
-    throw new Error("Ошибка Binance: " + response.status);
+    throw new Error("Ошибка Binance: HTTP " + response.status);
   }
+
   return response.json();
 }
 
@@ -63,20 +124,37 @@ async function getPrices() {
   );
 
   if (selected.some(item => !item)) {
-    throw new Error("Не удалось получить котировки");
+    throw new Error("Не удалось получить все котировки.");
   }
 
-  $("marketPrices").innerHTML = selected.map(item => `
-    <div class="position">
-      <b>${item.symbol}</b>
-      <b>${money(item.price)}</b>
-    </div>
-  `).join("");
+  const container = $("marketPrices");
+  if (container) {
+    container.innerHTML = "";
 
-  $("connection").textContent = "СВЯЗЬ ЕСТЬ";
-  $("connection").style.color = "#35d39a";
-  $("updatedAt").textContent =
-    "Обновлено: " + new Date().toLocaleTimeString("ru-RU");
+    selected.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "position";
+
+      const name = document.createElement("b");
+      name.textContent = item.symbol;
+
+      const price = document.createElement("b");
+      price.textContent = money(item.price);
+
+      row.append(name, price);
+      container.appendChild(row);
+    });
+  }
+
+  if ($("connection")) {
+    $("connection").textContent = "СВЯЗЬ ЕСТЬ";
+    $("connection").style.color = "#35d39a";
+  }
+
+  if ($("updatedAt")) {
+    $("updatedAt").textContent =
+      "Обновлено: " + new Date().toLocaleTimeString("ru-RU");
+  }
 }
 
 function ema(values, period) {
@@ -101,131 +179,108 @@ function rsi(values, period = 14) {
 
   for (let i = values.length - period; i < values.length; i++) {
     const change = values[i] - values[i - 1];
+
     if (change > 0) gains += change;
-    else losses -= change;
+    if (change < 0) losses -= change;
   }
 
-  const avgGain = gains / period;
-  const avgLoss = losses / period;
+  if (losses === 0) return 100;
 
-  if (avgLoss === 0) return 100;
+  const averageGain = gains / period;
+  const averageLoss = losses / period;
 
-  return 100 - 100 / (1 + avgGain / avgLoss);
+  return 100 - (100 / (1 + averageGain / averageLoss));
 }
 
-function atr(candles, period = 14) {
-  if (candles.length <= period) return null;
-
-  const ranges = [];
-
-  for (let i = 1; i < candles.length; i++) {
-    const high = Number(candles[i][2]);
-    const low = Number(candles[i][3]);
-    const previous = Number(candles[i - 1][4]);
-
-    ranges.push(Math.max(
-      high - low,
-      Math.abs(high - previous),
-      Math.abs(low - previous)
-    ));
-  }
-
-  const recent = ranges.slice(-period);
-  return recent.reduce((a, b) => a + b, 0) / period;
-}
-
-async function getCandles(symbol, interval) {
+async function analyzeSymbol(symbol) {
   const url =
-    `https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=100`;
+    "https://fapi.binance.com/fapi/v1/klines" +
+    `?symbol=${symbol}&interval=5m&limit=100`;
 
-  return requestJSON(url);
-}
+  const candles = await requestJSON(url);
+  const closes = candles.map(candle => Number(candle[4]));
 
-async function analyze(symbol) {
-  const [five, fifteen] = await Promise.all([
-    getCandles(symbol, "5m"),
-    getCandles(symbol, "15m")
-  ]);
+  const fast = ema(closes, 20);
+  const slow = ema(closes, 50);
+  const currentRSI = rsi(closes);
 
-  const closes5 = five.map(c => Number(c[4]));
-  const closes15 = fifteen.map(c => Number(c[4]));
+  if (fast === null || slow === null || currentRSI === null) {
+    throw new Error("Недостаточно данных для " + symbol);
+  }
 
-  const ema20_5 = ema(closes5, 20);
-  const ema50_5 = ema(closes5, 50);
-  const ema20_15 = ema(closes15, 20);
-  const ema50_15 = ema(closes15, 50);
+  let signal = "HOLD";
+  let reason = "Нет подтверждённого сигнала";
 
-  const currentRSI = rsi(closes5);
-  const currentATR = atr(five);
-
-  let signal = "ЖДАТЬ";
-  let reason = "Нет подтверждения направления";
-
-  const upTrend = ema20_15 > ema50_15;
-  const downTrend = ema20_15 < ema50_15;
-  const upEntry = ema20_5 > ema50_5;
-  const downEntry = ema20_5 < ema50_5;
-
-  if (upTrend && upEntry && currentRSI >= 50 && currentRSI < 70) {
+  if (fast > slow && currentRSI > 50 && currentRSI < 70) {
     signal = "LONG";
-    reason = "Восходящий тренд подтверждён";
-  } else if (
-    downTrend && downEntry &&
-    currentRSI <= 50 && currentRSI > 30
-  ) {
+    reason = "EMA 20 выше EMA 50, RSI подтверждает рост";
+  } else if (fast < slow && currentRSI < 50 && currentRSI > 30) {
     signal = "SHORT";
-    reason = "Нисходящий тренд подтверждён";
+    reason = "EMA 20 ниже EMA 50, RSI подтверждает снижение";
   }
 
   return {
     symbol,
-    signal,
-    reason,
-    price: closes5[closes5.length - 1],
+    price: closes[closes.length - 1],
     rsi: currentRSI,
-    atr: currentATR
+    signal,
+    reason
   };
 }
 
 async function updateAnalysis() {
+  const status = $("analysisStatus");
+  const signals = $("signals");
+
+  if (status) status.textContent = "АНАЛИЗИРУЮ...";
+
   try {
-    const results = await Promise.all(symbols.map(analyze));
+    const results = await Promise.all(
+      symbols.map(analyzeSymbol)
+    );
 
-    $("signals").innerHTML = results.map(item => {
-      const color = item.signal === "LONG"
-        ? "#35d39a"
-        : item.signal === "SHORT"
-          ? "#ff7185"
-          : "#a5b2c7";
+    if (signals) {
+      signals.innerHTML = "";
 
-      return `
-        <div class="position">
-          <div>
-            <b>${item.symbol}</b>
-            <small style="display:block">Сигнал:
-              <strong style="color:${color}">${item.signal}</strong>
-            </small>
-            <small style="display:block">${item.reason}</small>
-            <small style="display:block">
-              RSI: ${item.rsi.toFixed(1)} · ATR: ${item.atr.toFixed(4)}
-            </small>
-            <small style="display:block">
-              Цена: ${money(item.price)}
-            </small>
-          </div>
-        </div>
-      `;
-    }).join("");
+      results.forEach(result => {
+        const card = document.createElement("div");
+        card.className = "position";
 
-    $("analysisStatus").textContent = "АНАЛИЗ ГОТОВ";
-    $("analysisStatus").style.color = "#35d39a";
-    $("analysisUpdated").textContent =
-      "Последний анализ: " + new Date().toLocaleTimeString("ru-RU");
+        const info = document.createElement("div");
+        const name = document.createElement("b");
+        name.textContent = result.symbol + " — " + result.signal;
+
+        const details = document.createElement("p");
+        details.textContent =
+          "Цена: " + money(result.price) +
+          " · RSI: " + result.rsi.toFixed(1);
+
+        const reason = document.createElement("p");
+        reason.textContent = result.reason;
+
+        info.append(name, details, reason);
+        card.appendChild(info);
+        signals.appendChild(card);
+      });
+    }
+
+    if (status) {
+      status.textContent = "АНАЛИЗ ЗАВЕРШЁН";
+      status.style.color = "#35d39a";
+    }
+
+    if ($("analysisUpdated")) {
+      $("analysisUpdated").textContent =
+        "Последний анализ: " +
+        new Date().toLocaleTimeString("ru-RU");
+    }
 
     log("Анализ BTC, ETH и SOL завершён. Сделки не открывались.");
   } catch (error) {
-    $("analysisStatus").textContent = "ОШИБКА";
-    $("analysisStatus").style.color = "#ff7185";
+    if (status) {
+      status.textContent = "ОШИБКА АНАЛИЗА";
+      status.style.color = "#ff7185";
+    }
     log("Ошибка анализа: " + error.message);
   }
 }
@@ -234,10 +289,20 @@ async function updateMarket() {
   try {
     await getPrices();
     await updateAnalysis();
+
+    if ($("botState")) {
+      $("botState").textContent = "НАБЛЮДЕНИЕ";
+    }
   } catch (error) {
-    $("connection").textContent = "НЕТ СВЯЗИ";
-    $("connection").style.color = "#ff7185";
-    $("updatedAt").textContent = error.message;
+    if ($("connection")) {
+      $("connection").textContent = "НЕТ СВЯЗИ";
+      $("connection").style.color = "#ff7185";
+    }
+
+    if ($("updatedAt")) {
+      $("updatedAt").textContent = error.message;
+    }
+
     log(error.message);
   }
 }
@@ -247,9 +312,14 @@ function stopMonitoring() {
   clearInterval(timer);
   timer = null;
 
-  $("toggle").textContent = "Начать наблюдение";
-  $("toggle").classList.remove("running");
-  $("botState").textContent = "ОСТАНОВЛЕН";
+  if ($("toggle")) {
+    $("toggle").textContent = "Начать наблюдение";
+    $("toggle").classList.remove("running");
+  }
+
+  if ($("botState")) {
+    $("botState").textContent = "ОСТАНОВЛЕН";
+  }
 
   log("Наблюдение остановлено.");
 }
@@ -261,9 +331,15 @@ function toggle() {
   }
 
   running = true;
-  $("toggle").textContent = "Остановить наблюдение";
-  $("toggle").classList.add("running");
-  $("botState").textContent = "АНАЛИЗ РЫНКА";
+
+  if ($("toggle")) {
+    $("toggle").textContent = "Остановить наблюдение";
+    $("toggle").classList.add("running");
+  }
+
+  if ($("botState")) {
+    $("botState").textContent = "АНАЛИЗ РЫНКА";
+  }
 
   log("Запущено получение котировок и анализ рынка.");
 
@@ -271,21 +347,4 @@ function toggle() {
   timer = setInterval(updateMarket, 30000);
 }
 
-addAnalysisPanel();
-
-$("toggle").addEventListener("click", toggle);
-
-$("clear").addEventListener("click", () => {
-  logs = [];
-  $("log").innerHTML = '<div class="muted">Журнал очищен.</div>';
-});
-
-$("positions").innerHTML =
-  '<div class="empty">Торговля отключена. Бот только анализирует рынок.</div>';
-
-$("positionCount").textContent = "0 / 0";
-
-$("balance").closest(".hero").querySelector(".sub").textContent =
-  "Анализ реальных котировок Binance Futures · торговля отключена";
-
-log("Аналитический модуль готов.");
+setup();
